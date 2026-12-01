@@ -407,6 +407,12 @@ NSInteger const MaxPendingProcessedImage = 4;
 
 - (void)setStreamImages:(bool)streamImages {
   _streamImages = streamImages;
+  // A frame already delivered when the stream stops is never acked (Dart skips
+  // the ack for a stopped stream, MIN-7934): forget it, so a restart on this
+  // camera doesn't count it against MaxPendingProcessedImage forever.
+  os_unfair_lock_lock(&_processingImageLock);
+  _processingImage = 0;
+  os_unfair_lock_unlock(&_processingImageLock);
 }
 
 @end

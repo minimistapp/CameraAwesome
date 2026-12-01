@@ -1513,9 +1513,18 @@ static const int32_t kStreamingMaxFps = 30;
     if (self->_requestedAnalysisFormat == format && self->_requestedAnalysisLongEdge == requestedLongEdge) {
       return;
     }
-    self->_requestedAnalysisFormat = format;
-    self->_requestedAnalysisLongEdge = requestedLongEdge;
-    [self applyAnalysisOutputDownscale];
+    // Under the lock, with the recording override: -recordVideoAtPath: arms it
+    // from the format it read before this block ran, so a recording (or Video
+    // mode) that started meanwhile must keep BGRA when nv21 lands, or the
+    // BGRA-only forward guard drops its frames.
+    @synchronized (self->_videoOutputLock) {
+      self->_requestedAnalysisFormat = format;
+      self->_requestedAnalysisLongEdge = requestedLongEdge;
+      if (format == nv21 && (self->_captureMode == Video || self->_videoController.isRecording)) {
+        self->_forceBGRAAnalysisForRecording = YES;
+      }
+      [self applyAnalysisOutputDownscale];
+    }
   });
 }
 

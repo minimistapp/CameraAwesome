@@ -982,7 +982,6 @@ static UIInterfaceOrientation CAMCurrentInterfaceOrientation(void) {
   // Anything else (including the "bgra8888" the MLKit screens rely on) keeps
   // the 32BGRA behavior.
   InputAnalysisImageFormat requestedFormat = [format isEqualToString:@"nv21"] ? nv21 : bgra8888;
-  [self.camera updateRequestedAnalysisFormat:requestedFormat];
   // "jpeg" (MIN-7796) keeps the 32BGRA output above — the encoder reads it
   // directly — and has the stream encode each emitted frame natively, so only
   // the JPEG crosses the bridge.
@@ -993,7 +992,12 @@ static UIInterfaceOrientation CAMCurrentInterfaceOrientation(void) {
   // buffers to the built-in 1024 long-edge cap. 0 (the Dart default) keeps
   // that cap; the field scanners ask for 1920 so small 1D barcodes retain
   // enough pixels per module to decode.
-  [self.camera updateRequestedAnalysisWidth:[width intValue]];
+  //
+  // Both reach the data output on the camera's queue, not here (MIN-7934): this
+  // runs right after start(), while the queue holds _videoOutputLock for the
+  // whole of -startRunning, and waiting for that lock on the main thread froze
+  // the app for ~8 s on every camera that opened with an analysis stream.
+  [self.camera updateRequestedAnalysisFormat:requestedFormat width:[width intValue]];
 
   // Force a frame rate to improve performance
   [self.camera.imageStreamController setMaxFramesPerSecond:[maxFramesPerSecond floatValue]];

@@ -1493,30 +1493,39 @@ static const int32_t kStreamingMaxFps = 30;
   }
 }
 
-/// Store the analysis format the Dart stream requested (MIN-3084) and re-apply
-/// the output's pixel format + aspect-exact downscale against the live
-/// activeFormat. Called from the plugin's setupImageAnalysisStream handler; the
-/// ivar persists across sensor switches (setSensor → setCameraPreset →
-/// applyAnalysisOutputDownscale re-applies it) and resets naturally with the
-/// camera instance on reopen (Dart re-runs setup then).
-- (void)updateRequestedAnalysisFormat:(InputAnalysisImageFormat)format {
-  if (_requestedAnalysisFormat == format) {
-    return;
-  }
-  _requestedAnalysisFormat = format;
-  [self applyAnalysisOutputDownscale];
-}
-
-/// Store the analysis long edge the Dart stream requested (MIN-3475) and
-/// re-apply the downscale. Same lifecycle as -updateRequestedAnalysisFormat:
-/// — persists across sensor switches, resets with the camera instance.
-- (void)updateRequestedAnalysisWidth:(int)width {
-  int32_t requested = width > 0 ? (int32_t)width : 0;
-  if (_requestedAnalysisLongEdge == requested) {
-    return;
-  }
-  _requestedAnalysisLongEdge = requested;
-  [self applyAnalysisOutputDownscale];
+/// Store the analysis format (MIN-3084) and long edge (MIN-3475) the Dart
+/// stream requested and re-apply the output's pixel format + aspect-exact
+/// downscale against the live activeFormat. Called from the plugin's
+/// setupImageAnalysisStream handler; the ivars persist across sensor switches
+/// (setSensor → setCameraPreset → applyAnalysisOutputDownscale re-applies them)
+/// and reset naturally with the camera instance on reopen (Dart re-runs setup
+/// then).
+///
+/// On _dispatchQueue (MIN-7934). The handler runs on the main thread right
+/// after start(), whose -startRunning holds _videoOutputLock on the queue for as
+/// long as the session takes to start; taking that lock here from the main
+/// thread stalled the whole app (~8 s on some iPhones), and a screen left
+/// during the stall was killed by the iOS watchdog. Queued, the change lands
+/// once the session has started, like -setCaptureMode:'s.
+- (void)updateRequestedAnalysisFormat:(InputAnalysisImageFormat)format width:(int)width {
+  int32_t requestedLongEdge = width > 0 ? (int32_t)width : 0;
+  dispatch_async(_dispatchQueue, ^{
+    if (self->_requestedAnalysisFormat == format && self->_requestedAnalysisLongEdge == requestedLongEdge) {
+      return;
+    }
+    // Under the lock, with the recording override: -recordVideoAtPath: arms it
+    // from the format it read before this block ran, so a recording (or Video
+    // mode) that started meanwhile must keep BGRA when nv21 lands, or the
+    // BGRA-only forward guard drops its frames.
+    @synchronized (self->_videoOutputLock) {
+      self->_requestedAnalysisFormat = format;
+      self->_requestedAnalysisLongEdge = requestedLongEdge;
+      if (format == nv21 && (self->_captureMode == Video || self->_videoController.isRecording)) {
+        self->_forceBGRAAnalysisForRecording = YES;
+      }
+      [self applyAnalysisOutputDownscale];
+    }
+  });
 }
 
 - (void)setCloseRangeScanMode:(BOOL)enabled {
@@ -2256,8 +2265,12 @@ static const int32_t kStillLongEdgeTarget = 4032;
   // Deterministic counterpart to the dealloc stop (MIN-2747) — dealloc timing
   // depends on the last reference, dispose is the plugin's explicit teardown.
   [self.motionController stopMotionDetection];
-  // Synchronously on _dispatchQueue so teardown can't race in-flight KVO/timeout
-  // blocks. dispose runs on the platform thread, never on _dispatchQueue.
+  // The teardown below is queued, so this session can still deliver frames
+  // after the plugin has set up the next camera. Their acks would land on that
+  // camera's pending-frame count; cut the sink here, on the main thread like
+  // the frame hand-off that reads it (MIN-7934).
+  [_imageStreamController setImageStreamEventSink:nil];
+  // On _dispatchQueue so teardown can't race in-flight KVO/timeout blocks.
   //
   // The session itself is stopped and emptied in here too (MIN-7683). A camera
   // is often disposed within a second of its setup, while -setCaptureMode:'s
@@ -2265,7 +2278,15 @@ static const int32_t kStillLongEdgeTarget = 4032;
   // removing its outputs from the platform thread at that moment crashed in
   // AVFoundation. Queued behind that block, the teardown sees a finished
   // configuration.
-  dispatch_sync(_dispatchQueue, ^{
+  //
+  // Queued, not waited for (MIN-7934): the queue may still be inside the
+  // session's -startRunning, which can take seconds, and a dispatch_sync here
+  // held the main thread (and every Flutter frame) for all of it. Switching the
+  // camera's mode quickly disposes a camera that is still starting each time.
+  // Nothing after dispose needs the session gone: the next camera is a new
+  // session on its own queue, and _shouldBeRunning (cleared above) keeps the
+  // session-recovery observers from restarting this one.
+  dispatch_async(_dispatchQueue, ^{
     [self teardownFocusStableObservation];
     [self->_focusStableCompletions removeAllObjects];
     [self teardownCloseRangeFocusObservation];
@@ -2277,6 +2298,11 @@ static const int32_t kStillLongEdgeTarget = 4032;
     for (AVCaptureOutput *output in [self->_captureSession outputs]) {
       [self->_captureSession removeOutput:output];
     }
+    // This block may hold the last reference to the camera; release it on the
+    // main thread, where its preview layer and controllers were made.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      (void)self;
+    });
   });
   // Drops the subject-area observation and the MIN-3440 session-health
   // observers in one go — self observes nothing else via NSNotificationCenter
@@ -2323,6 +2349,13 @@ static const int32_t kStillLongEdgeTarget = 4032;
 - (void)start {
   _shouldBeRunning = YES;
   dispatch_async(_dispatchQueue, ^{
+    // Disposed or stopped before the queue got here (a quick mode switch):
+    // starting it now would only hold the device against the next camera's
+    // session for the seconds -startRunning takes (MIN-7934).
+    if (!self->_shouldBeRunning) {
+      NSLog(@"CamerAwesome: camera stopped before its session started, not starting it");
+      return;
+    }
     [self startSessionRunning];
   });
 }

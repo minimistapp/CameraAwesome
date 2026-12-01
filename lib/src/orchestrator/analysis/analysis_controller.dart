@@ -75,10 +75,24 @@ class AnalysisController {
       return false;
     }
     await CamerawesomePlugin.startAnalysis();
-    imageSubscription = _images$?.listen((event) async {
+    late final StreamSubscription? subscription;
+    subscription = _images$?.listen((event) async {
       await onImageListener!(AnalysisImage.from(event));
-      await CamerawesomePlugin.receivedImageFromStream();
+      // Stopped while the listener ran (the screen closed, or a mode switch
+      // replaced its camera): the native camera this frame came from is gone,
+      // and the ack would land on the next one or fail with
+      // CAMERA_MUST_BE_INIT, uncaught (MIN-7934).
+      if (imageSubscription != subscription) {
+        printLog(
+            'camerawesome: analysis stopped during a frame, not acking it');
+        return;
+      }
+      await CamerawesomePlugin.receivedImageFromStream().catchError((Object e) {
+        printLog(
+            'camerawesome: frame ack failed, the camera was torn down: $e');
+      });
     });
+    imageSubscription = subscription;
     _analysisEnabled = true;
     printLog("...AnalysisController started");
     return _analysisEnabled;
@@ -92,10 +106,14 @@ class AnalysisController {
       return;
     }
     _analysisEnabled = false;
+    // Detached before the native call: CameraContext.dispose doesn't await this
+    // and stops the camera next, so a frame finishing meanwhile must already see
+    // the stream stopped (MIN-7934).
+    final subscription = imageSubscription;
+    imageSubscription = null;
+    unawaited(subscription?.cancel());
     if (stopNative) {
       await CamerawesomePlugin.stopAnalysis();
     }
-    imageSubscription?.cancel();
-    imageSubscription = null;
   }
 }

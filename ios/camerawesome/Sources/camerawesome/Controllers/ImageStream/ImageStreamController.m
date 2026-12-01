@@ -385,9 +385,11 @@ NSInteger const MaxPendingProcessedImage = 4;
   // used for the fps limit condition
   _latestEmittedFrame = [NSDate date];
   
-  // used for the overflow prevent crashing condition
+  // used for the overflow prevent crashing condition. Never below zero: an ack
+  // for a frame of the camera this one replaced (a quick mode switch) would
+  // otherwise let an extra frame through for every one (MIN-7934).
   os_unfair_lock_lock(&_processingImageLock);
-  if (_processingImage >= 0) {
+  if (_processingImage > 0) {
     _processingImage--;
   }
   os_unfair_lock_unlock(&_processingImageLock);
@@ -405,6 +407,12 @@ NSInteger const MaxPendingProcessedImage = 4;
 
 - (void)setStreamImages:(bool)streamImages {
   _streamImages = streamImages;
+  // A frame already delivered when the stream stops is never acked (Dart skips
+  // the ack for a stopped stream, MIN-7934): forget it, so a restart on this
+  // camera doesn't count it against MaxPendingProcessedImage forever.
+  os_unfair_lock_lock(&_processingImageLock);
+  _processingImage = 0;
+  os_unfair_lock_unlock(&_processingImageLock);
 }
 
 @end

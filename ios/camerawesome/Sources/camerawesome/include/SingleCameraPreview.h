@@ -109,7 +109,7 @@ AVCaptureMetadataOutputObjectsDelegate>
 /// (the default, required by the MLKit consumers) keeps the historical 32BGRA
 /// output; nv21 switches the data output to biplanar YUV so only the luma (Y)
 /// plane crosses the bridge — ~4x less transfer for the AprilTag detector.
-/// Update via -updateRequestedAnalysisFormat:, never directly.
+/// Update via -updateRequestedAnalysisFormat:width:, never directly.
 @property(readonly, nonatomic) InputAnalysisImageFormat requestedAnalysisFormat;
 
 - (instancetype)initWithCameraSensor:(PigeonSensorPosition)sensor
@@ -166,10 +166,11 @@ AVCaptureMetadataOutputObjectsDelegate>
 - (void)applyFrameRateCap;
 - (void)applyFrameRateCapAsync;
 - (void)updateAnalysisConnectionState;
-- (void)updateRequestedAnalysisFormat:(InputAnalysisImageFormat)format;
-/// Long-edge (px) the Dart analysis stream asked for; 0 keeps the built-in
-/// 1024 cap. See -applyAnalysisOutputDownscale (MIN-3475).
-- (void)updateRequestedAnalysisWidth:(int)width;
+/// The format and long edge (px) the Dart analysis stream asked for; a width of
+/// 0 keeps the built-in 1024 cap (-applyAnalysisOutputDownscale, MIN-3475).
+/// Applied on the camera's queue, so it never waits on the main thread for a
+/// session that is starting (MIN-7934).
+- (void)updateRequestedAnalysisFormat:(InputAnalysisImageFormat)format width:(int)width;
 /// Bias this session for close-range code scanning (MIN-3475): re-allows the
 /// virtual multi-camera's focus-driven fallback to the ultra-wide/macro
 /// constituent (suppressed everywhere else since MIN-3071), restricts AF to

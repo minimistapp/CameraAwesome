@@ -2256,6 +2256,11 @@ static const int32_t kStillLongEdgeTarget = 4032;
   // Deterministic counterpart to the dealloc stop (MIN-2747) — dealloc timing
   // depends on the last reference, dispose is the plugin's explicit teardown.
   [self.motionController stopMotionDetection];
+  // The teardown below is queued, so this session can still deliver frames
+  // after the plugin has set up the next camera. Their acks would land on that
+  // camera's pending-frame count; cut the sink here, on the main thread like
+  // the frame hand-off that reads it (MIN-7934).
+  [_imageStreamController setImageStreamEventSink:nil];
   // On _dispatchQueue so teardown can't race in-flight KVO/timeout blocks.
   //
   // The session itself is stopped and emptied in here too (MIN-7683). A camera
@@ -2335,6 +2340,13 @@ static const int32_t kStillLongEdgeTarget = 4032;
 - (void)start {
   _shouldBeRunning = YES;
   dispatch_async(_dispatchQueue, ^{
+    // Disposed or stopped before the queue got here (a quick mode switch):
+    // starting it now would only hold the device against the next camera's
+    // session for the seconds -startRunning takes (MIN-7934).
+    if (!self->_shouldBeRunning) {
+      NSLog(@"CamerAwesome: camera stopped before its session started, not starting it");
+      return;
+    }
     [self startSessionRunning];
   });
 }

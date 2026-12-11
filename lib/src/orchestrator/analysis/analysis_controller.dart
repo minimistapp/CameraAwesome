@@ -63,6 +63,11 @@ class AnalysisController {
 
     if (conf.autoStart) {
       await start();
+    } else {
+      // Listening already: the native stream starts later (start(), or
+      // CamerawesomePlugin.startAnalysis from the app), and its frames must
+      // reach the listener then (MIN-8577).
+      _listen();
     }
     printLog("...AnalysisController setup");
   }
@@ -71,10 +76,20 @@ class AnalysisController {
 
   // this should not return a bool but just throw an exception if something goes wrong
   Future<bool> start() async {
-    if (onImageListener == null || imageSubscription != null) {
+    if (onImageListener == null || (imageSubscription != null && _analysisEnabled)) {
       return false;
     }
     await CamerawesomePlugin.startAnalysis();
+    _listen();
+    _analysisEnabled = true;
+    printLog("...AnalysisController started");
+    return _analysisEnabled;
+  }
+
+  /// Subscribes to the frames (once). Without a native start nothing arrives:
+  /// setup() with autoStart off listens ahead of it (MIN-8577).
+  void _listen() {
+    if (imageSubscription != null) return;
     late final StreamSubscription? subscription;
     subscription = _images$?.listen((event) async {
       await onImageListener!(AnalysisImage.from(event));
@@ -93,9 +108,6 @@ class AnalysisController {
       });
     });
     imageSubscription = subscription;
-    _analysisEnabled = true;
-    printLog("...AnalysisController started");
-    return _analysisEnabled;
   }
 
   /// Stops listening to analysis frames. [stopNative] false leaves the native

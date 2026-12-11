@@ -98,6 +98,19 @@ class AnalysisController {
     return _analysisEnabled;
   }
 
+  /// Changes how many frames a second the camera sends for analysis, while it
+  /// runs (MIN-8579). Frames above the cap are dropped natively, before they
+  /// are copied, and the preview keeps running: re-running [setup] would
+  /// rebind the camera on Android. [conf] keeps the rate the stream opened
+  /// with.
+  Future<void> setMaxFramesPerSecond(double maxFramesPerSecond) async {
+    if (onImageListener == null) {
+      printLog('...AnalysisController off, frame rate not changed');
+      return;
+    }
+    await CamerawesomePlugin.setAnalysisMaxFramesPerSecond(maxFramesPerSecond);
+  }
+
   /// Stops listening to analysis frames. [stopNative] false leaves the native
   /// stream alone: used when another camera screen has already replaced this
   /// one's camera and owns the stream now (MIN-7683).

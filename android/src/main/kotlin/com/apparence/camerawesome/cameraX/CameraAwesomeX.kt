@@ -355,6 +355,16 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
         }
     }
 
+    override fun setAnalysisMaxFramesPerSecond(maxFramesPerSecond: Double?) {
+        val builder = cameraState.imageAnalysisBuilder
+        if (builder == null) {
+            Log.w(CamerawesomePlugin.TAG, "setAnalysisMaxFramesPerSecond: no analysis stream set up, ignored")
+            return
+        }
+        // No rebind: the analyzer reads the cap on every frame (MIN-8579).
+        builder.maxFramesPerSecond = maxFramesPerSecond
+    }
+
     override fun stopAnalysis() {
         cameraState.apply {
             enableImageStream = false

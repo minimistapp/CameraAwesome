@@ -750,6 +750,12 @@ class CamerawesomePlugin {
     return CameraInterface().stopAnalysis();
   }
 
+  /// Changes the running analysis stream's frame cap natively, without
+  /// rebinding the camera (MIN-8579). Null or 0 removes the cap.
+  static Future<void> setAnalysisMaxFramesPerSecond(double? maxFramesPerSecond) {
+    return CameraInterface().setAnalysisMaxFramesPerSecond(maxFramesPerSecond);
+  }
+
   static Future<void> setFilter(AwesomeFilter filter) {
     // MIN-3655: bakeCaptures crosses to Android, where the capture bake is
     // native. iOS bakes in Dart ([FilterHandler]) and ignores the flag, as it

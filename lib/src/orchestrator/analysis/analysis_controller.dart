@@ -15,6 +15,15 @@ class AnalysisController {
 
   bool _analysisEnabled;
 
+  /// Set by [setMaxFramesPerSecond]; wins over [conf]'s rate, also when it
+  /// comes before [setup] (MIN-8579).
+  double? _maxFramesPerSecond;
+
+  /// This controller's stream is set up natively and not stopped: only then
+  /// does a rate change reach the camera, which may otherwise be another
+  /// screen's (MIN-8579).
+  bool _streamSetUp = false;
+
   AnalysisController._({
     required Stream<Map<String, dynamic>>? images$,
     required this.conf,
@@ -44,21 +53,28 @@ class AnalysisController {
       return;
     }
 
+    final maxFramesPerSecond = _maxFramesPerSecond ?? conf.maxFramesPerSecond;
     if (Platform.isIOS) {
       await CamerawesomePlugin.setupAnalysis(
         format: conf.cupertinoOptions.outputFormat,
         // Long-edge request; 0 keeps the native 1024 default (MIN-3475).
         width: conf.cupertinoOptions.width,
-        maxFramesPerSecond: conf.maxFramesPerSecond,
+        maxFramesPerSecond: maxFramesPerSecond,
         autoStart: conf.autoStart,
       );
     } else {
       await CamerawesomePlugin.setupAnalysis(
         format: conf.androidOptions.outputFormat,
         width: conf.androidOptions.width,
-        maxFramesPerSecond: conf.maxFramesPerSecond,
+        maxFramesPerSecond: maxFramesPerSecond,
         autoStart: conf.autoStart,
       );
+    }
+    _streamSetUp = true;
+    // Changed while the setup call was on its way: it carried the old rate.
+    final changed = _maxFramesPerSecond;
+    if (changed != null && changed != maxFramesPerSecond) {
+      await CamerawesomePlugin.setAnalysisMaxFramesPerSecond(changed);
     }
 
     if (conf.autoStart) {
@@ -101,11 +117,17 @@ class AnalysisController {
   /// Changes how many frames a second the camera sends for analysis, while it
   /// runs (MIN-8579). Frames above the cap are dropped natively, before they
   /// are copied, and the preview keeps running: re-running [setup] would
-  /// rebind the camera on Android. [conf] keeps the rate the stream opened
-  /// with.
+  /// rebind the camera on Android. A rate set before [setup] has reached the
+  /// camera is kept for it: the builder can show the camera while it starts.
+  /// After [stop] the camera may be another screen's, so nothing is sent.
   Future<void> setMaxFramesPerSecond(double maxFramesPerSecond) async {
     if (onImageListener == null) {
       printLog('...AnalysisController off, frame rate not changed');
+      return;
+    }
+    _maxFramesPerSecond = maxFramesPerSecond;
+    if (!_streamSetUp) {
+      printLog('...AnalysisController not set up, frame rate kept for setup');
       return;
     }
     await CamerawesomePlugin.setAnalysisMaxFramesPerSecond(maxFramesPerSecond);
@@ -115,6 +137,7 @@ class AnalysisController {
   /// stream alone: used when another camera screen has already replaced this
   /// one's camera and owns the stream now (MIN-7683).
   Future<void> stop({bool stopNative = true}) async {
+    _streamSetUp = false;
     if (onImageListener == null || imageSubscription == null) {
       return;
     }

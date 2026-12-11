@@ -31,8 +31,16 @@ class ImageAnalysisBuilder private constructor(
     // analysis FOV — cutting the photo's top/bottom vs the preview (MIN-1991).
     var aspectRatio: Int,
     private val executor: Executor,
-    private val maxFramesPerSecond: Double?,
+    maxFramesPerSecond: Double?,
 ) {
+    // Read by the analyzer on every frame, so a change applies from the next
+    // one without rebuilding the use case (MIN-8579). Null: no cap.
+    @Volatile
+    var maxFramesPerSecond: Double? = maxFramesPerSecond
+        set(value) {
+            field = if (value == 0.0) null else value
+        }
+
     // The ack bookkeeping below lives and dies with the Dart stream, not with a
     // CameraX binding: acks route to this builder instance across rebinds, so a
     // rebind must NOT clear the count (a late ack from the previous binding

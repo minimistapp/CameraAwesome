@@ -454,6 +454,11 @@ abstract class CameraInterface {
 
   void stopAnalysis();
 
+  /// MIN-8579: changes the running analysis stream's frame cap without
+  /// re-running [setupImageAnalysisStream], which on Android rebinds CameraX
+  /// and restarts the preview. Null or 0 removes the cap.
+  void setAnalysisMaxFramesPerSecond(double? maxFramesPerSecond);
+
   /// MIN-3655: [bakeCaptures] false keeps the preview filtered but leaves
   /// captured photos untouched (Android only — iOS bakes in Dart).
   /// [compatiblePreview] forces Android's preview onto a TextureView so Flutter

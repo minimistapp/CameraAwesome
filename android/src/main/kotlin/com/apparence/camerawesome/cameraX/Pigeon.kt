@@ -852,6 +852,7 @@ interface CameraInterface {
   fun setExifPreferences(exifPreferences: ExifPreferences, callback: (Result<Boolean>) -> Unit)
   fun startAnalysis()
   fun stopAnalysis()
+  fun setAnalysisMaxFramesPerSecond(maxFramesPerSecond: Double?)
   fun setFilter(matrix: List<Double>, bakeCaptures: Boolean, compatiblePreview: Boolean)
   fun isVideoRecordingAndImageAnalysisSupported(sensor: PigeonSensorPosition, callback: (Result<Boolean>) -> Unit)
   fun isMultiCamSupported(): Boolean
@@ -1504,6 +1505,25 @@ interface CameraInterface {
             var wrapped: List<Any?>
             try {
               api.stopAnalysis()
+              wrapped = listOf<Any?>(null)
+            } catch (exception: Throwable) {
+              wrapped = wrapError(exception)
+            }
+            reply.reply(wrapped)
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.CameraInterface.setAnalysisMaxFramesPerSecond", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val maxFramesPerSecondArg = args[0] as Double?
+            var wrapped: List<Any?>
+            try {
+              api.setAnalysisMaxFramesPerSecond(maxFramesPerSecondArg)
               wrapped = listOf<Any?>(null)
             } catch (exception: Throwable) {
               wrapped = wrapError(exception)

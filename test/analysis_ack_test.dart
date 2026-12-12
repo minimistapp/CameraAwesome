@@ -29,7 +29,8 @@ void main() {
     for (final method in [
       'startAnalysis',
       'stopAnalysis',
-      'receivedImageFromStream'
+      'receivedImageFromStream',
+      'setupImageAnalysisStream',
     ]) {
       messenger.setMockMessageHandler(
           'dev.flutter.pigeon.CameraInterface.$method', (_) async {
@@ -87,6 +88,25 @@ void main() {
     frames.success(frame);
     await pumpEventQueue();
     expect(calls, ['startAnalysis', 'receivedImageFromStream']);
+    await controller.stop(stopNative: false);
+  });
+
+  // MIN-8577: a stream set up stopped starts later from the app
+  // (CamerawesomePlugin.startAnalysis); its frames must reach the listener.
+  test('setup without autoStart listens, and starts nothing', () async {
+    final received = <AnalysisImage>[];
+    final controller = AnalysisController.fromPlugin(
+      onImageListener: (image) async => received.add(image),
+      conf: AnalysisConfig(autoStart: false),
+    );
+    await controller.setup();
+    expect(calls, ['setupImageAnalysisStream']);
+    expect(controller.enabled, isFalse);
+    frames.success(frame);
+    await pumpEventQueue();
+    expect(received, hasLength(1));
+    expect(await controller.start(), isTrue);
+    expect(calls, ['setupImageAnalysisStream', 'receivedImageFromStream', 'startAnalysis']);
     await controller.stop(stopNative: false);
   });
 }

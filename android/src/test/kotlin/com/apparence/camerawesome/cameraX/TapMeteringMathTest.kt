@@ -75,6 +75,34 @@ class TapMeteringMathTest {
     }
 
     @Test
+    fun `a tap meters the spot and the whole frame with equal say`() {
+        val crop = TapMeteringMath.IntRect(0, 0, 4000, 3000)
+        val spot = TapMeteringMath.meteringRect(0.5f, 0.5f, 0.1f, 4.0 / 3.0, crop)
+        val areas = TapMeteringMath.exposureAreas(0.5f, 0.5f, spot, 4.0 / 3.0, crop, 3)
+        assertEquals(listOf(spot, crop), areas.map { it.first })
+        // Camera2 weights count per pixel, so say = area × weight.
+        val (spotSay, frameSay) = areas.map { (rect, weight) -> rect.area * weight }
+        assertEquals(1.0, frameSay.toDouble() / spotSay, 0.05)
+    }
+
+    @Test
+    fun `the frame still counts when the spot is tiny`() {
+        val crop = TapMeteringMath.IntRect(0, 0, 4000, 3000)
+        val spot = TapMeteringMath.IntRect(0, 0, 10, 10)
+        assertEquals(1, TapMeteringMath.exposureAreas(0f, 0f, spot, 4.0 / 3.0, crop, 2)[1].second)
+    }
+
+    @Test
+    fun `a camera with one metering area gets a wide box around the point`() {
+        val crop = TapMeteringMath.IntRect(0, 0, 4000, 3000)
+        val spot = TapMeteringMath.meteringRect(0.5f, 0.5f, 0.1f, 4.0 / 3.0, crop)
+        val (rect, weight) = TapMeteringMath.exposureAreas(0.5f, 0.5f, spot, 4.0 / 3.0, crop, 1).single()
+        assertEquals(TapMeteringMath.IntRect(1000, 750, 3000, 2250), rect)
+        assertEquals(1000, weight)
+        assertTrue(TapMeteringMath.exposureAreas(0.5f, 0.5f, spot, 4.0 / 3.0, crop, 0).isEmpty())
+    }
+
+    @Test
     fun `rotation between orientations`() {
         val identity = floatArrayOf(1f, 0f, 0f, 0f)
         assertEquals(0f, TapMeteringMath.rotationDegreesBetween(identity, identity), 0.01f)

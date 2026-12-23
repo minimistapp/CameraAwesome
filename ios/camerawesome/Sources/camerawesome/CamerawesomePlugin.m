@@ -1009,6 +1009,16 @@ static UIInterfaceOrientation CAMCurrentInterfaceOrientation(void) {
   [self.camera updateAnalysisConnectionState];
 }
 
+- (void)setAnalysisMaxFramesPerSecond:(nullable NSNumber *)maxFramesPerSecond error:(FlutterError * _Nullable __autoreleasing * _Nonnull)error {
+  if (self.camera == nil) {
+    *error = [FlutterError errorWithCode:@"CAMERA_MUST_BE_INIT" message:@"init must be call before setAnalysisMaxFramesPerSecond" details:nil];
+    return;
+  }
+  // Only the stream's fps guard changes (MIN-8579): the sensor rate and the
+  // data output stay as they are, so the preview is untouched.
+  [self.camera.imageStreamController setMaxFramesPerSecond:[maxFramesPerSecond floatValue]];
+}
+
 - (void)startAnalysisWithError:(FlutterError * _Nullable __autoreleasing * _Nonnull)error {
   if (self.camera == nil && self.multiCamera == nil) {
     *error = [FlutterError errorWithCode:@"CAMERA_MUST_BE_INIT" message:@"init must be call before start" details:nil];

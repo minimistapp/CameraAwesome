@@ -72,7 +72,7 @@ abstract class CameraState {
             : Sensor.position(SensorPosition.back),
         // TODO Initial values are not set in native when set like this
         aspectRatio: aspectRatio ?? CameraAspectRatios.ratio_4_3,
-        zoom: zoom ?? 0.0,
+        zoom: zoom,
         flashMode: flash ?? FlashMode.none,
       );
     } else {
@@ -85,7 +85,7 @@ abstract class CameraState {
           ..insert(0, newSensorsCopy.removeAt(newSensorsCopy.length - 1)),
         // TODO Initial values are not set in native when set like this
         aspectRatio: aspectRatio ?? CameraAspectRatios.ratio_4_3,
-        zoom: zoom ?? 0.0,
+        zoom: zoom,
         flashMode: flash ?? FlashMode.none,
       );
     }
@@ -127,7 +127,7 @@ abstract class CameraState {
           .toList(),
       aspectRatio: previous.aspectRatio,
       flashMode: previous.flashMode,
-      zoom: previous.zoom,
+      zoom: previous.zoomRequested ? previous.zoom : null,
     );
     cameraContext.setSensorConfig(next);
   }

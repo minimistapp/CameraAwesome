@@ -367,8 +367,8 @@ class AndroidFocusSettings {
 
   /// Native long-press AE/AF lock: focus once at the point, then hold focus and
   /// exposure there until the next `focusOnPoint` (no auto-cancel, no release
-  /// on device movement). Null or false: focus once at the point, then keep
-  /// focusing and metering continuously at it.
+  /// on device movement). Null or false: focus once at the point and hold it
+  /// there, while exposure keeps metering, until the point is released.
   bool? lockFocusAndExposure;
 
   Object encode() {
@@ -1642,6 +1642,30 @@ class CameraInterface {
         'dev.flutter.pigeon.CameraInterface.stopAnalysis', codec,
         binaryMessenger: _binaryMessenger);
     final List<Object?>? replyList = await channel.send(null) as List<Object?>?;
+    if (replyList == null) {
+      throw PlatformException(
+        code: 'channel-error',
+        message: 'Unable to establish connection on channel.',
+      );
+    } else if (replyList.length > 1) {
+      throw PlatformException(
+        code: replyList[0]! as String,
+        message: replyList[1] as String?,
+        details: replyList[2],
+      );
+    } else {
+      return;
+    }
+  }
+
+  Future<void> setAnalysisMaxFramesPerSecond(
+      double? arg_maxFramesPerSecond) async {
+    final BasicMessageChannel<Object?> channel = BasicMessageChannel<Object?>(
+        'dev.flutter.pigeon.CameraInterface.setAnalysisMaxFramesPerSecond',
+        codec,
+        binaryMessenger: _binaryMessenger);
+    final List<Object?>? replyList =
+        await channel.send(<Object?>[arg_maxFramesPerSecond]) as List<Object?>?;
     if (replyList == null) {
       throw PlatformException(
         code: 'channel-error',

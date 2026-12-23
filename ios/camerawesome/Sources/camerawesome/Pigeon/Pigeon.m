@@ -1378,6 +1378,25 @@ void CameraInterfaceSetup(id<FlutterBinaryMessenger> binaryMessenger, NSObject<C
   {
     FlutterBasicMessageChannel *channel =
       [[FlutterBasicMessageChannel alloc]
+        initWithName:@"dev.flutter.pigeon.CameraInterface.setAnalysisMaxFramesPerSecond"
+        binaryMessenger:binaryMessenger
+        codec:CameraInterfaceGetCodec()];
+    if (api) {
+      NSCAssert([api respondsToSelector:@selector(setAnalysisMaxFramesPerSecond:error:)], @"CameraInterface api (%@) doesn't respond to @selector(setAnalysisMaxFramesPerSecond:error:)", api);
+      [channel setMessageHandler:^(id _Nullable message, FlutterReply callback) {
+        NSArray *args = message;
+        NSNumber *arg_maxFramesPerSecond = GetNullableObjectAtIndex(args, 0);
+        FlutterError *error;
+        [api setAnalysisMaxFramesPerSecond:arg_maxFramesPerSecond error:&error];
+        callback(wrapResult(nil, error));
+      }];
+    } else {
+      [channel setMessageHandler:nil];
+    }
+  }
+  {
+    FlutterBasicMessageChannel *channel =
+      [[FlutterBasicMessageChannel alloc]
         initWithName:@"dev.flutter.pigeon.CameraInterface.setFilter"
         binaryMessenger:binaryMessenger
         codec:CameraInterfaceGetCodec()];

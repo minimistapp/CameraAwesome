@@ -62,6 +62,23 @@ void main() {
     expect(zooms, [0.0]);
   });
 
+  test('switching the lens does not turn an untouched zoom into a requested one', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMessageHandler(
+      'dev.flutter.pigeon.CameraInterface.setSensor',
+      (_) async => codec.encodeMessage(<Object?>[null]),
+    );
+    final context = open(SensorConfig.single());
+    context.state.setSensorType(0, SensorType.wideAngle, '0');
+    await pumpEventQueue();
+    expect(context.sensorConfig.zoomRequested, isFalse);
+
+    await context.sensorConfig.setZoom(0.4);
+    context.state.setSensorType(0, SensorType.telephoto, '1');
+    await pumpEventQueue();
+    expect(context.sensorConfig.zoomRequested, isTrue);
+    expect(context.sensorConfig.zoom, 0.4);
+  });
+
   test('iOS still gets the zoom on every state change', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     await toPhoto(open(SensorConfig.single()));

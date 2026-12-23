@@ -127,7 +127,7 @@ abstract class CameraState {
           .toList(),
       aspectRatio: previous.aspectRatio,
       flashMode: previous.flashMode,
-      zoom: previous.zoom,
+      zoom: previous.zoomRequested ? previous.zoom : null,
     );
     cameraContext.setSensorConfig(next);
   }

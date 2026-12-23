@@ -428,7 +428,7 @@ class CamerawesomePlugin {
   /// exposure leaning towards it, until a photo is taken, the phone turns away,
   /// [releaseFocusPoint], the next call, or a rebind.
   /// [AndroidFocusSettings.autoCancelDurationInMillis] > 0 also releases it back
-  /// to full-frame auto after that long.
+  /// to full-frame auto after that long. Without settings it is 5 s.
   /// [AndroidFocusSettings.lockFocusAndExposure] is the long-press AE/AF lock:
   /// focus and exposure stay pinned until the next [focusOnPoint], or until
   /// the camera lets go of it on its own: a rebind (capture mode, aspect ratio
@@ -561,6 +561,10 @@ class CamerawesomePlugin {
     );
     return controller.stream;
   }
+
+  /// The [tapMeteringReleased] reason for a [releaseFocusPoint] call. It can
+  /// arrive after a newer tap, so an indicator should ignore it.
+  static const String releasedByApp = 'released by the app';
 
   /// Android: lets go of a [focusOnPoint] point, back to full-frame auto. The
   /// lens is locked while the point is held, so call it when the focus indicator

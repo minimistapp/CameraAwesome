@@ -893,7 +893,8 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
             u = (x / previewSize.width).toFloat().coerceIn(0f, 1f),
             v = (y / previewSize.height).toFloat().coerceIn(0f, 1f),
             lock = androidFocusSettings?.lockFocusAndExposure == true,
-            holdMillis = androidFocusSettings?.autoCancelDurationInMillis ?: 0L,
+            // No settings must not mean forever: the lens stays locked while held.
+            holdMillis = androidFocusSettings?.autoCancelDurationInMillis ?: 5000L,
         )
     }
 

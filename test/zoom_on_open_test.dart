@@ -56,6 +56,12 @@ void main() {
     expect(zooms, [0.4]);
   });
 
+  test('Android: opening with an explicit zoom of 0 opens on the widest lens', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await toPhoto(open(SensorConfig.single(zoom: 0)));
+    expect(zooms, [0.0]);
+  });
+
   test('iOS still gets the zoom on every state change', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     await toPhoto(open(SensorConfig.single()));

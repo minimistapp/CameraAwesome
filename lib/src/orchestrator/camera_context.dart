@@ -6,6 +6,8 @@ import 'dart:ui';
 
 import 'package:camerawesome/camerawesome_plugin.dart';
 import 'package:camerawesome/pigeon.dart';
+import 'package:camerawesome/src/logger.dart';
+import 'package:flutter/foundation.dart';
 import 'package:rxdart/rxdart.dart';
 
 /// This class handle the current state of the camera
@@ -142,6 +144,14 @@ class CameraContext {
       filterController.add(AwesomeFilter.None);
       filterSelectorOpened.add(false);
     }
+    // A zoom nobody asked for is the seeded 0, which Android reads as the
+    // *minimum* ratio: the camera opened on 1×, hopped to the ultra-wide and back
+    // once the app set 1×, and brightness and focus jumped with it (MIN-5919).
+    // iOS reads 0 as 1×.
+    if (defaultTargetPlatform == TargetPlatform.android && !newState.sensorConfig.zoomRequested) {
+      printLog('camerawesome: no zoom requested yet, leaving the camera at 1x');
+      return;
+    }
     newState.sensorConfig.setZoom(currentZoom);
   }
 
@@ -198,9 +208,9 @@ class CameraContext {
   /// it from the builders of [CameraAwesomeBuilder].
   ///
   /// Use [androidFocusSettings] for additional Android focus settings. By
-  /// default the point is held (focus and exposure keep tracking it) until the
-  /// phone turns away, like the system camera; set
-  /// [AndroidFocusSettings.lockFocusAndExposure] for the long-press AE/AF lock.
+  /// default the point is held for 5 s, or until the phone turns away or a photo
+  /// is taken; set [AndroidFocusSettings.lockFocusAndExposure] for the
+  /// long-press AE/AF lock.
   Future<void> focusOnPoint({
     required Offset flutterPosition,
     required PreviewSize pixelPreviewSize,
@@ -229,7 +239,9 @@ class CameraContext {
         position: pixelPosition,
         previewSize: pixelPreviewSize,
         androidFocusSettings: androidFocusSettings ??
-            AndroidFocusSettings(autoCancelDurationInMillis: 0),
+            // The lens stays put while the point is held, so a screen without
+            // its own release (a scanner) must not hold it forever (MIN-5919).
+            AndroidFocusSettings(autoCancelDurationInMillis: 5000),
       );
     }
   }

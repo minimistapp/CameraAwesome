@@ -367,8 +367,8 @@ class AndroidFocusSettings {
 
   /// Native long-press AE/AF lock: focus once at the point, then hold focus and
   /// exposure there until the next `focusOnPoint` (no auto-cancel, no release
-  /// on device movement). Null or false: focus once at the point, then keep
-  /// focusing and metering continuously at it.
+  /// on device movement). Null or false: focus once at the point and hold it
+  /// there, while exposure keeps metering, until the point is released.
   bool? lockFocusAndExposure;
 
   Object encode() {

@@ -33,6 +33,12 @@ class SensorConfig {
 
   late BehaviorSubject<double> _zoomController;
 
+  bool _zoomRequested = false;
+
+  /// Whether [zoom] was asked for, rather than still being the seeded 0. On
+  /// Android 0 is a real zoom (the widest lens), so the value can't tell.
+  bool get zoomRequested => _zoomRequested;
+
   /// Use this stream to debounce brightness events
   final BehaviorSubject<double> _brightnessController =
       BehaviorSubject<double>();
@@ -41,7 +47,7 @@ class SensorConfig {
   SensorConfig.single({
     Sensor? sensor,
     FlashMode flashMode = FlashMode.none,
-    double zoom = 0.0,
+    double? zoom,
     CameraAspectRatios aspectRatio = CameraAspectRatios.ratio_4_3,
   }) : this._(
           sensors: [sensor ?? Sensor.position(SensorPosition.back)],
@@ -53,7 +59,7 @@ class SensorConfig {
   SensorConfig.multiple({
     required List<Sensor> sensors,
     FlashMode flashMode = FlashMode.none,
-    double zoom = 0.0,
+    double? zoom,
     CameraAspectRatios aspectRatio = CameraAspectRatios.ratio_4_3,
   }) : this._(
           sensors: sensors,
@@ -67,8 +73,9 @@ class SensorConfig {
     FlashMode flash = FlashMode.none,
     CameraAspectRatios aspectRatio = CameraAspectRatios.ratio_4_3,
 
-    /// Zoom must be between 0.0 (no zoom) and 1.0 (max zoom)
-    double currentZoom = 0.0,
+    /// Between 0.0 and 1.0 (max zoom); null when the caller asked for none.
+    /// 0.0 is no zoom on iOS and the widest lens on Android.
+    double? currentZoom,
   }) {
     _flashModeController = BehaviorSubject<FlashMode>.seeded(flash);
     flashMode$ = _flashModeController.stream;
@@ -77,7 +84,8 @@ class SensorConfig {
         sensors.first.type ?? SensorType.wideAngle);
     sensorType$ = _sensorTypeController.stream;
 
-    _zoomController = BehaviorSubject<double>.seeded(currentZoom);
+    _zoomRequested = currentZoom != null;
+    _zoomController = BehaviorSubject<double>.seeded(currentZoom ?? 0.0);
     zoom$ = _zoomController.stream;
 
     _aspectRatioController = BehaviorSubject.seeded(aspectRatio);
@@ -102,6 +110,7 @@ class SensorConfig {
   /// neither platform shares a single sensible domain after iOS switched
   /// to absolute factors.
   Future<void> setZoom(double zoom) async {
+    _zoomRequested = true;
     await CamerawesomePlugin.setZoom(zoom);
     if (!_zoomController.isClosed) {
       _zoomController.sink.add(zoom);

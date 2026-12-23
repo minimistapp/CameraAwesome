@@ -33,6 +33,12 @@ class SensorConfig {
 
   late BehaviorSubject<double> _zoomController;
 
+  bool _zoomRequested = false;
+
+  /// Whether [zoom] was asked for, rather than still being the seeded 0. On
+  /// Android 0 is a real zoom (the widest lens), so the value can't tell.
+  bool get zoomRequested => _zoomRequested;
+
   /// Use this stream to debounce brightness events
   final BehaviorSubject<double> _brightnessController =
       BehaviorSubject<double>();
@@ -77,6 +83,7 @@ class SensorConfig {
         sensors.first.type ?? SensorType.wideAngle);
     sensorType$ = _sensorTypeController.stream;
 
+    _zoomRequested = currentZoom > 0;
     _zoomController = BehaviorSubject<double>.seeded(currentZoom);
     zoom$ = _zoomController.stream;
 
@@ -102,6 +109,7 @@ class SensorConfig {
   /// neither platform shares a single sensible domain after iOS switched
   /// to absolute factors.
   Future<void> setZoom(double zoom) async {
+    _zoomRequested = true;
     await CamerawesomePlugin.setZoom(zoom);
     if (!_zoomController.isClosed) {
       _zoomController.sink.add(zoom);

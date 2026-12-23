@@ -1,12 +1,16 @@
 import 'package:camerawesome/camerawesome_plugin.dart';
 import 'package:camerawesome/pigeon.dart';
 import 'package:camerawesome/src/widgets/preview/awesome_camera_gesture_detector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// MIN-6738: tap vs long-press (AE/AF lock) on the preview, and the Android
 /// lock flag crossing the platform channel.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('AwesomeCameraGestureDetector', () {
     final frame = PreviewSize(width: 1440, height: 1920);
 
@@ -70,6 +74,37 @@ void main() {
       final decoded = AndroidFocusSettings.decode(<Object?>[2500]);
       expect(decoded.autoCancelDurationInMillis, 2500);
       expect(decoded.lockFocusAndExposure, isNull);
+    });
+  });
+
+  group('releaseFocusPoint', () {
+    const channel = MethodChannel('camerawesome/tap_metering');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <String>[];
+
+    setUp(() {
+      calls.clear();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return null;
+      });
+    });
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+
+    test('lets go of the point on Android', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await CamerawesomePlugin.releaseFocusPoint();
+      expect(calls, ['release']);
+    });
+
+    test('does nothing on iOS, which has no such channel method', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      await CamerawesomePlugin.releaseFocusPoint();
+      expect(calls, isEmpty);
     });
   });
 }

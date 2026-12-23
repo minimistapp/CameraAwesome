@@ -278,6 +278,8 @@ data class CameraXState(
         previews = mutableListOf()
         imageCaptures.clear()
         videoCaptures.clear()
+        // Set again below if this bind gets the analysis use case.
+        imageAnalysis = null
         val resolutionSelector = getResolutionSelector(aspectRatio ?: AspectRatio.RATIO_4_3)
         // Keep the image-analysis use case on the same aspect ratio as the
         // preview/capture. The analysis builder is configured once (with the
@@ -358,8 +360,6 @@ data class CameraXState(
                 if (isFirst && enableImageStream && imageAnalysisBuilder != null) {
                     imageAnalysis = buildAnalysisUseCase()
                     useCaseGroupBuilder.addUseCase(imageAnalysis!!)
-                } else {
-                    imageAnalysis = null
                 }
 
                 isFirst = false
@@ -463,8 +463,6 @@ data class CameraXState(
                     useCaseGroupBuilder.addUseCase(imageAnalysis!!)
 
                 }
-            } else {
-                imageAnalysis = null
             }
             // ViewPort rotation follows the window so the preview crop fills the
             // screen upright when a tablet rotates; stays ROTATION_0 on a
@@ -497,12 +495,13 @@ data class CameraXState(
      * stale one.
      */
     private fun restoreCameraControlState(activity: Activity, attempt: Int = 0) {
-        val cameraControl = previewCamera?.cameraControl
-            ?: concurrentCamera?.cameras?.firstOrNull()?.cameraControl
+        val camera = previewCamera
+            ?: concurrentCamera?.cameras?.firstOrNull()
             ?: return
+        val cameraControl = camera.cameraControl
         val futures = mutableListOf<ListenableFuture<*>>()
         futures.add(cameraControl.enableTorch(flashMode == FlashMode.ALWAYS))
-        lastLinearZoom?.let { futures.add(cameraControl.setLinearZoom(it)) }
+        lastLinearZoom?.let { futures.add(applyLinearZoom(camera, it)) }
         lastExposureIndex?.let { futures.add(cameraControl.setExposureCompensationIndex(it)) }
         if (attempt >= MAX_CONTROL_RESTORE_ATTEMPTS) return
         // Watching one of them is enough: they fail together, for the same
@@ -517,6 +516,45 @@ data class CameraXState(
                 )
             }
         }, executor(activity))
+    }
+
+    /**
+     * Turns analysis frames on. A stream that is already bound just gets its
+     * analyzer back: a rebind restarts the camera, so exposure and focus had to
+     * settle all over again after every pause (MIN-5919). Only a session bound
+     * without the use case has to rebind for it.
+     */
+    fun startAnalysis(activity: Activity) {
+        enableImageStream = true
+        val analysis = imageAnalysis
+        val builder = imageAnalysisBuilder
+        if (analysis == null || builder == null) {
+            updateLifecycle(activity)
+            return
+        }
+        builder.attachAnalyzer(analysis)
+    }
+
+    /// A new [imageAnalysisBuilder]: rebind when its stream starts now or when it
+    /// replaces a bound one. A stream set up stopped changes nothing that is bound,
+    /// so the preview is left running.
+    fun rebindForAnalysisSetup(activity: Activity) {
+        if (!enableImageStream && imageAnalysis == null) {
+            Log.d(CamerawesomePlugin.TAG, "Analysis set up stopped: bound on the first startAnalysis")
+            return
+        }
+        updateLifecycle(activity)
+    }
+
+    /// Pauses analysis frames without touching the preview, see [startAnalysis].
+    fun stopAnalysis() {
+        enableImageStream = false
+        val analysis = imageAnalysis
+        if (analysis == null) {
+            Log.d(CamerawesomePlugin.TAG, "stopAnalysis: no analysis use case bound, nothing to pause")
+            return
+        }
+        analysis.clearAnalyzer()
     }
 
     /// Builds the analysis use case for a (re)bind, carrying the rotation the
@@ -686,11 +724,20 @@ data class CameraXState(
         // Remembered so the next rebind can put it back — see
         // [restoreCameraControlState]. (MIN-3655)
         lastLinearZoom = zoom
-        val applied = mainCameraControl.setLinearZoom(zoom)
+        val camera = previewCamera ?: concurrentCamera?.cameras?.firstOrNull()
+            ?: throw Exception("Trying to set the zoom before setting the preview")
+        val applied = applyLinearZoom(camera, zoom)
         // Crop-region zoom moves what the tap regions refer to. (MIN-6738)
         tapMetering?.let { metering ->
             applied.addListener({ metering.onZoomChanged() }, { mainHandler.post(it) })
         }
+    }
+
+    /// Sends 1× as an exact ratio, see [ZoomMath.isOneTimes].
+    private fun applyLinearZoom(camera: Camera, zoom: Float): ListenableFuture<Void> {
+        val range = camera.cameraInfo.zoomState.value
+        val oneTimes = range != null && ZoomMath.isOneTimes(zoom, range.minZoomRatio, range.maxZoomRatio)
+        return if (oneTimes) camera.cameraControl.setZoomRatio(1f) else camera.cameraControl.setLinearZoom(zoom)
     }
 
     /// Exposure compensation, in device index steps (MIN-2312 maps the app's
@@ -766,6 +813,19 @@ data class CameraXState(
         val (sx, sy) = TapMeteringMath.displayToSurface(u, v, info.rotationDegrees)
         return SurfaceOrientedMeteringPointFactory(1f, 1f, preview)
             .createPoint(sx, sy, TapMeteringController.TAP_POINT_SIZE)
+    }
+
+    /// The tap to release once the photo being taken now is saved: focus stays put
+    /// for the shot, and the next item starts from full-frame auto (MIN-5919).
+    val heldTap: Int?
+        get() = tapMetering?.heldTap
+
+    fun releaseTap(tap: Int, reason: String) {
+        tapMetering?.releaseTap(tap, reason)
+    }
+
+    fun releaseTapPoint(reason: String) {
+        tapMetering?.releasePoint(reason)
     }
 
     fun setCaptureMode(captureMode: CaptureModes) {
@@ -855,6 +915,7 @@ data class CameraXState(
         // Stops the motion listener and clears the interop regions. (MIN-6738)
         tapMetering?.reset("camera stopped")
         cameraProvider.unbindAll()
+        imageAnalysis = null
         // MIN-3655: after the unbind, so CameraX has already asked the effect's
         // surfaces to close.
         previewColorEffect?.release()

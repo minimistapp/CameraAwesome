@@ -38,29 +38,28 @@ import kotlin.math.roundToInt
 /**
  * Tap-to-focus that behaves like the system camera app (MIN-6738).
  *
- * CameraX's `startFocusAndMetering` alone can't do this. A successful AF action
- * switches the lens to `AF_MODE_AUTO` and *locks* it until the action is
- * cancelled, and cancelling (or the auto-cancel timer) also drops the metering
- * regions. The old tap either held a hard lock or, after the 5 s auto-cancel,
- * snapped focus and exposure back to the whole frame. That was the "jumpy"
- * camera in the report. Samsung's and Apple's cameras do neither: a tap
- * focuses at the point, then keeps refining focus and exposure *at that point*
- * until the scene changes.
- *
- * So a tap here does two things:
- *  1. Sets Camera2 `CONTROL_AF_REGIONS` / `CONTROL_AE_REGIONS` at the point via
+ * A tap here does two things:
+ *  1. Runs one CameraX AF action at the point: an immediate, active scan that
+ *     locks the lens where it focused. The lock is **kept** while the point is
+ *     held. Cancelling it to go back to continuous AF restarts the scan
+ *     (Camera2: `FOCUSED_LOCKED` + `AF_CANCEL` → "Restart AF scan"), so focus
+ *     that had just landed on the tapped item hunted again and could settle on
+ *     the background (MIN-5919). Only a scan that did *not* find focus is
+ *     cancelled, so continuous AF can keep trying at the point.
+ *  2. Sets Camera2 `CONTROL_AF_REGIONS` / `CONTROL_AE_REGIONS` via
  *     [Camera2CameraControl]. Interop options override CameraX's own values, so
- *     the regions outlive CameraX's focus action. White balance is left alone:
- *     metering AWB on a small patch shifted every colour on each tap.
- *  2. Runs one CameraX AF action at the point (an immediate, active scan, the
- *     way the system camera responds to a tap), then cancels it once it
- *     settles. That puts CameraX back on `CONTINUOUS_PICTURE`, which now keeps
- *     focusing inside the tapped region.
+ *     the regions outlive CameraX's focus action. Exposure leans towards the
+ *     tapped spot but still counts the rest of the frame (see
+ *     [TapMeteringMath.exposureAreas]): metering the spot alone made brightness
+ *     jump on every dark or white item. White balance is left alone: metering
+ *     AWB on a small patch shifted every colour on each tap.
  *
- * The point is released, back to full-frame auto, when the phone turns past
- * [RELEASE_ROTATION_DEGREES] (the Android stand-in for iOS's subject-area-change
- * notification), on the next tap, on a rebind and when the camera stops or the
- * activity pauses.
+ * A locked lens must not outlive the shot it was for, so the point is released,
+ * back to full-frame auto, once a photo is taken ([releaseTap]), when the app
+ * hides its focus square ([releasePoint]) or the hold time is up, when the phone
+ * turns past [RELEASE_ROTATION_DEGREES] (the Android stand-in for iOS's
+ * subject-area-change notification), on the next tap, on a rebind and when the
+ * camera stops or the activity pauses.
  *
  * Long-press ([focusAt] with `lock = true`) is the native AE/AF lock: the AF
  * action is kept (focus stays locked) and `CONTROL_AE_LOCK` pins exposure, with
@@ -107,9 +106,10 @@ class TapMeteringController(
      *
      * @param fallbackAspect the preview surface's aspect ratio, sensor-oriented,
      *   used when [point] doesn't carry one.
-     * @param lock long-press AE/AF lock instead of continuous focus at the point.
+     * @param lock long-press AE/AF lock, which also pins exposure and outlives a photo.
      * @param holdMillis > 0: release back to full-frame auto after this long
-     *   (minimum 1 s). <= 0: hold until a release condition above.
+     *   (minimum 1 s). <= 0: hold until a release condition above; the caller
+     *   then has to end the hold itself with [releasePoint].
      */
     fun focusAt(
         camera: Camera,
@@ -186,9 +186,15 @@ class TapMeteringController(
                 // exposure too now that it has metered the point.
                 settleLock(camera)
             } else {
-                if (error != null) {
-                    Log.w(CamerawesomePlugin.TAG, "Tap-to-focus scan didn't complete: ${error.message}")
+                if (result.getOrNull()?.isFocusSuccessful == true) {
+                    // Keep the action, and with it the lens, until the release.
+                    Log.d(CamerawesomePlugin.TAG, "Tap-to-focus: focused at the point, holding")
+                    return@addListener
                 }
+                Log.w(
+                    CamerawesomePlugin.TAG,
+                    "Tap-to-focus found no focus (${error?.message ?: "AF didn't converge"}), continuous AF takes over at the point",
+                )
                 // Back to CONTINUOUS_PICTURE. The interop regions keep it
                 // aimed at the tapped point.
                 logFailure(control.cancelFocusAndMetering(), "resume continuous AF after the tap scan")
@@ -208,6 +214,25 @@ class TapMeteringController(
         }
         aeLocked = true
         applyInterop(camera, regions, aeLock = true)
+    }
+
+    /// The held tap, to hand to [releaseTap] later, or null when there is none to
+    /// release (nothing tapped, or a long-press lock).
+    val heldTap: Int?
+        get() = if (point != null && !locked) generation else null
+
+    /// Releases [tap] unless a newer tap, or a lock, has replaced it since.
+    fun releaseTap(tap: Int, reason: String) {
+        if (tap != heldTap) {
+            Log.d(CamerawesomePlugin.TAG, "Tap-to-focus point not released ($reason): it was already replaced or released")
+            return
+        }
+        reset(reason)
+    }
+
+    /// Releases the held tap, if any. A long-press lock stays.
+    fun releasePoint(reason: String) {
+        heldTap?.let { releaseTap(it, reason) }
     }
 
     /// Back to full-frame continuous AF/AE. Safe to call when nothing is active.
@@ -281,7 +306,7 @@ class TapMeteringController(
     private fun applyInterop(camera: Camera, regions: Regions, aeLock: Boolean) {
         val options = CaptureRequestOptions.Builder().apply {
             regions.af?.let { setCaptureRequestOption(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(it)) }
-            regions.ae?.let { setCaptureRequestOption(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(it)) }
+            if (regions.ae.isNotEmpty()) setCaptureRequestOption(CaptureRequest.CONTROL_AE_REGIONS, regions.ae)
             if (aeLock) {
                 if (regions.aeLockAvailable) {
                     setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
@@ -316,7 +341,7 @@ class TapMeteringController(
 
     private class Regions(
         val af: MeteringRectangle?,
-        val ae: MeteringRectangle?,
+        val ae: Array<MeteringRectangle>,
         val aeLockAvailable: Boolean,
     )
 
@@ -330,12 +355,8 @@ class TapMeteringController(
         // MeteringPoint.getSurfaceAspectRatio is library-restricted, but it is
         // the very value CameraX's own FocusMeteringControl reads for this.
         val aspect = point.surfaceAspectRatio ?: fallbackAspect
-        val r = TapMeteringMath.meteringRect(
-            point.x, point.y, point.size,
-            aspect?.toDouble() ?: (crop.width.toDouble() / crop.height),
-            crop,
-        )
-        val rect = MeteringRectangle(Rect(r.left, r.top, r.right, r.bottom), MeteringRectangle.METERING_WEIGHT_MAX)
+        val surfaceAspect = aspect?.toDouble() ?: (crop.width.toDouble() / crop.height)
+        val spot = TapMeteringMath.meteringRect(point.x, point.y, point.size, surfaceAspect, crop)
 
         val maxAf = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
         val afModes = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)
@@ -343,11 +364,16 @@ class TapMeteringController(
         val maxAe = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
         val aeLockAvailable = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) == true
         return Regions(
-            af = if (canFocus) rect else null,
-            ae = if (maxAe > 0) rect else null,
+            af = if (canFocus) meteringRectangle(spot, MeteringRectangle.METERING_WEIGHT_MAX) else null,
+            ae = TapMeteringMath.exposureAreas(point.x, point.y, spot, surfaceAspect, crop, maxAe)
+                .map { (rect, weight) -> meteringRectangle(rect, weight) }
+                .toTypedArray(),
             aeLockAvailable = aeLockAvailable,
         )
     }
+
+    private fun meteringRectangle(r: TapMeteringMath.IntRect, weight: Int) =
+        MeteringRectangle(Rect(r.left, r.top, r.right, r.bottom), weight)
 
     /// Mirrors CameraX's ZoomControl choice: Android R zoom (CONTROL_ZOOM_RATIO)
     /// whenever the camera reports a zoom-ratio range, crop-region zoom otherwise.
@@ -361,8 +387,8 @@ class TapMeteringController(
         const val RELEASE_ROTATION_DEGREES = 15f
 
         /// Metering spot as a fraction of the frame. CameraX's default is 0.15.
-        /// A smaller spot lets a small, bright item on a dark cloth (jewellery)
-        /// dominate exposure instead of the background around it.
+        /// A smaller spot keeps focus, and the spot's half of exposure, on a small
+        /// item (jewellery) instead of the background around it.
         const val TAP_POINT_SIZE = 0.1f
 
         private const val MIN_HOLD_MS = 1000L
@@ -376,6 +402,7 @@ object TapMeteringMath {
     data class IntRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         val width get() = right - left
         val height get() = bottom - top
+        val area get() = width.toLong() * height
     }
 
     /**
@@ -441,6 +468,36 @@ object TapMeteringMath {
         val bottom = (cy + halfH).roundToInt().coerceIn(top + 1, crop.bottom)
         return IntRect(left, top, right, bottom)
     }
+
+    /**
+     * The areas a tap meters exposure on, with their Camera2 weights: the tapped
+     * [spot] and the whole frame, half the say each, so a tap leans exposure
+     * towards the item without the whole picture jumping to it (MIN-5919).
+     *
+     * A Camera2 weight counts per pixel, so the frame's is scaled down by how
+     * much bigger it is. A camera that takes a single area ([maxAreas] 1, common)
+     * can't mix two, so it gets one box around the point, wide enough to take in
+     * the item's surroundings.
+     */
+    fun exposureAreas(
+        x: Float,
+        y: Float,
+        spot: IntRect,
+        surfaceAspect: Double,
+        crop: IntRect,
+        maxAreas: Int,
+    ): List<Pair<IntRect, Int>> = when {
+        maxAreas <= 0 -> emptyList()
+        maxAreas == 1 -> listOf(meteringRect(x, y, SINGLE_AREA_SIZE, surfaceAspect, crop) to MAX_WEIGHT)
+        else -> {
+            val frameWeight = (MAX_WEIGHT.toDouble() * spot.area / crop.area).roundToInt().coerceAtLeast(1)
+            listOf(spot to MAX_WEIGHT, crop to frameWeight)
+        }
+    }
+
+    /// `MeteringRectangle.METERING_WEIGHT_MAX`, kept out of this Android-free object.
+    private const val MAX_WEIGHT = 1000
+    private const val SINGLE_AREA_SIZE = 0.5f
 
     /// Angle in degrees between two orientations given as unit quaternions
     /// (`SensorManager.getQuaternionFromVector` order: w, x, y, z).

@@ -195,7 +195,9 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
             enableImageStream = enableImageStream,
             videoOptions = videoOptions?.android,
             videoRecordingQuality = videoOptions?.quality,
-            onStreamReady = { state -> state.updateLifecycle(activity!!) }).apply {
+            // Setup has usually bound the stream by now, so this only rebinds
+            // when it hasn't.
+            onStreamReady = { state -> if (state.enableImageStream) state.startAnalysis(activity!!) }).apply {
             this.updateAspectRatio(aspectRatio)
             this.flashMode = FlashMode.valueOf(flashMode)
             this.enableAudioRecording = videoOptions?.enableAudio ?: true
@@ -267,7 +269,7 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
                     maxFramesPerSecond = maxFramesPerSecond,
                 )
                 enableImageStream = autoStart
-                updateLifecycle(activity!!)
+                rebindForAnalysisSetup(activity!!)
             } catch (e: Exception) {
                 Log.e(CamerawesomePlugin.TAG, "error while enable image analysis", e)
             }
@@ -349,10 +351,7 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
     }
 
     override fun startAnalysis() {
-        cameraState.apply {
-            enableImageStream = true
-            updateLifecycle(activity!!)
-        }
+        cameraState.startAnalysis(activity!!)
     }
 
     override fun setAnalysisMaxFramesPerSecond(maxFramesPerSecond: Double?) {
@@ -366,10 +365,7 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
     }
 
     override fun stopAnalysis() {
-        cameraState.apply {
-            enableImageStream = false
-            updateLifecycle(activity!!)
-        }
+        cameraState.stopAnalysis()
     }
 
     override fun requestPermissions(
@@ -512,10 +508,13 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
             ?: orientationStreamListener!!.surfaceOrientation
         // Read at shutter time: the ratio may change while the photo is saved.
         val cropToSquare = cameraState.squareCapture
+        val state = cameraState
+        val tap = state.heldTap
         imageCapture.takePicture(outputFileOptions,
             ContextCompat.getMainExecutor(activity!!),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    tap?.let { state.releaseTap(it, "photo taken") }
                     if (!cropToSquare) {
                         finishSavedPhoto(outputFileResults)
                         return
@@ -870,7 +869,7 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
      *
      * [AndroidFocusSettings.lockFocusAndExposure] picks the long-press AE/AF
      * lock; [AndroidFocusSettings.autoCancelDurationInMillis] > 0 releases the
-     * point after that long, <= 0 holds it until the scene changes. See
+     * point after that long, <= 0 holds it until something else releases it. See
      * [TapMeteringController]. (MIN-6738)
      */
     override fun focusOnPoint(
@@ -1039,7 +1038,17 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
                 else -> result.notImplemented()
             }
         }
-        tapMeteringChannel = MethodChannel(binding.binaryMessenger, "camerawesome/tap_metering")
+        tapMeteringChannel = MethodChannel(binding.binaryMessenger, "camerawesome/tap_metering").apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "release" -> {
+                        if (::cameraState.isInitialized) cameraState.releaseTapPoint("released by the app")
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
         // Native preview platform view (MIN-2406, Android parity with iOS). The
         // factory reads the current PreviewView from this plugin on demand.
         binding.platformViewRegistry.registerViewFactory(

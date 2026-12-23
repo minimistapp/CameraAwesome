@@ -8,6 +8,7 @@ import 'package:camerawesome/src/logger.dart';
 import 'package:camerawesome/src/orchestrator/adapters/pigeon_sensor_adapter.dart';
 import 'package:camerawesome/src/orchestrator/models/camera_physical_button.dart';
 import 'package:collection/collection.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 export 'pigeon.dart' show AndroidFocusSettings, IOSFocusSettings;
@@ -423,14 +424,15 @@ class CamerawesomePlugin {
   /// Start auto focus on a specific [position] with a given [previewSize].
   ///
   /// On Android, [position] is in [previewSize]'s space (the upright preview
-  /// frame). A tap focuses once at the point, then keeps focusing and metering
-  /// there until the phone turns away, the next call, or a rebind.
-  /// [AndroidFocusSettings.autoCancelDurationInMillis] > 0 releases it back to
-  /// full-frame auto after that long instead.
+  /// frame). A tap focuses once at the point and holds focus there, with
+  /// exposure leaning towards it, until a photo is taken, the phone turns away,
+  /// [releaseFocusPoint], the next call, or a rebind.
+  /// [AndroidFocusSettings.autoCancelDurationInMillis] > 0 also releases it back
+  /// to full-frame auto after that long.
   /// [AndroidFocusSettings.lockFocusAndExposure] is the long-press AE/AF lock:
   /// focus and exposure stay pinned until the next [focusOnPoint], or until
   /// the camera lets go of it on its own: a rebind (capture mode, aspect ratio
-  /// 4:3 ↔ 16:9, sensor switch, colour filter on/off, image analysis on/off,
+  /// 4:3 ↔ 16:9, sensor switch, colour filter on/off,
   /// display rotation), [init] again, [stop], or the activity pausing.
   /// Each of those fires [tapMeteringReleased]; call [focusOnPoint] again to
   /// re-take the lock. A plain point is also released when the phone turns
@@ -547,8 +549,8 @@ class CamerawesomePlugin {
 
   /// Fires, with the native reason, when a [focusOnPoint] point or AE/AF lock
   /// is dropped back to full-frame auto without a new [focusOnPoint]: the phone
-  /// turned away or the scene changed, the camera rebound, stopped or the app
-  /// paused. Hide any focus indicator then (MIN-6738).
+  /// turned away or the scene changed, a photo was taken or the hold ended
+  /// (Android), the camera rebound, stopped or the app paused. Hide any focus indicator then (MIN-6738).
   static Stream<String> get tapMeteringReleased {
     final controller = _tapMeteringReleases ??= StreamController<String>.broadcast(
       onListen: () => _tapMeteringChannel.setMethodCallHandler((call) async {
@@ -558,6 +560,15 @@ class CamerawesomePlugin {
       }),
     );
     return controller.stream;
+  }
+
+  /// Android: lets go of a [focusOnPoint] point, back to full-frame auto. The
+  /// lens is locked while the point is held, so call it when the focus indicator
+  /// goes away. An AE/AF lock stays, and iOS releases a point by itself when the
+  /// scene changes (MIN-5919).
+  static Future<void> releaseFocusPoint() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    await _tapMeteringChannel.invokeMethod<void>('release');
   }
 
   static const MethodChannel _previewFreezeChannel =

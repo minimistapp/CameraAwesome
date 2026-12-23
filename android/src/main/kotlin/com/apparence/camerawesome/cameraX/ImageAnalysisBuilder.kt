@@ -143,6 +143,16 @@ class ImageAnalysisBuilder private constructor(
             )
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setOutputImageFormat(outputImageFormat).build()
+        attachAnalyzer(imageAnalysis)
+        return imageAnalysis
+    }
+
+    /// Starts (or resumes) frames on [imageAnalysis], one this builder built.
+    /// `ImageAnalysis.clearAnalyzer` pauses them: the use case stays bound but
+    /// leaves the camera's repeating request, so nothing is delivered or copied
+    /// and the preview never restarts (MIN-5919).
+    @SuppressLint("RestrictedApi")
+    fun attachAnalyzer(imageAnalysis: ImageAnalysis) {
         imageAnalysis.setAnalyzer(Dispatchers.IO.asExecutor()) { imageProxy ->
             // `use` closes the ImageProxy as soon as this block returns — whether
             // the frame is dropped or copied. The previous scheme sent every frame
@@ -201,7 +211,6 @@ class ImageAnalysisBuilder private constructor(
                 executor.execute { previewStreamSink?.success(imageMap) }
             }
         }
-        return imageAnalysis
     }
 
     private fun cropRect(imageProxy: ImageProxy): Map<String, Any> {

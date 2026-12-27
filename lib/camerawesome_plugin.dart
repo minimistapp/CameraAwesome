@@ -93,6 +93,20 @@ class CamerawesomePlugin {
   /// its start() ran must still release the camera it set up.
   static bool _nativeCameraSetUp = false;
 
+  static final _setupFailures = StreamController<Object>.broadcast();
+
+  /// The camera of the screen now open could not be started, with the error
+  /// (MIN-9351): there will be no preview, so whoever shows the camera has to
+  /// say so. Without a listener the error is thrown, unhandled, as it always was.
+  static Stream<Object> get setupFailures => _setupFailures.stream;
+
+  /// Reports [error] on [setupFailures]; false when nobody listens there.
+  static bool reportSetupFailure(Object error) {
+    if (!_setupFailures.hasListener) return false;
+    _setupFailures.add(error);
+    return true;
+  }
+
   /// Set it to true to print dart logs from camerawesome
   static bool printLogs = false;
 

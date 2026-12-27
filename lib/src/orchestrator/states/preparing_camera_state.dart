@@ -47,6 +47,11 @@ class PreparingCameraState extends CameraState {
       printLog('camerawesome: screen closed while its camera started, skipping analysis setup');
       return;
     }
+    // Reported on CamerawesomePlugin.setupFailures (MIN-9351).
+    if (!_isReady) {
+      printLog('camerawesome: the camera could not be set up, skipping analysis setup');
+      return;
+    }
     await cameraContext.analysisController?.setup();
     if (nextCaptureMode == CaptureMode.analysis_only) {
       // Analysis controller needs to be setup before going to AnalysisCameraState
@@ -221,7 +226,16 @@ class PreparingCameraState extends CameraState {
     // init bumps the generation before its first await, so this is our own
     // setup's number even if another screen sets up while we wait (MIN-7683).
     cameraContext.setupGeneration = CamerawesomePlugin.setupGeneration;
-    await setup;
+    try {
+      await setup;
+    } catch (e) {
+      if (cameraContext.isDisposed) {
+        printLog('camerawesome: camera setup failed for a screen already closed: $e');
+        return false;
+      }
+      if (!CamerawesomePlugin.reportSetupFailure(e)) rethrow;
+      return false;
+    }
     // Disposed while setting up: dispose already stopped this camera (it owned
     // the generation), so don't start it again.
     if (cameraContext.isDisposed) {

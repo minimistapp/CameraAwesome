@@ -6,6 +6,7 @@ import 'package:camerawesome/pigeon.dart';
 import 'package:camerawesome/src/logger.dart';
 import 'package:camerawesome/src/orchestrator/exceptions/camera_states_exceptions.dart';
 import 'package:camerawesome/src/orchestrator/models/camera_physical_button.dart';
+import 'package:flutter/foundation.dart';
 
 /// When is not ready
 class PreparingCameraState extends CameraState {
@@ -47,6 +48,11 @@ class PreparingCameraState extends CameraState {
       printLog('camerawesome: screen closed while its camera started, skipping analysis setup');
       return;
     }
+    // Reported on CamerawesomePlugin.setupFailures (MIN-9351).
+    if (!_isReady) {
+      printLog('camerawesome: the camera could not be set up, skipping analysis setup');
+      return;
+    }
     await cameraContext.analysisController?.setup();
     if (nextCaptureMode == CaptureMode.analysis_only) {
       // Analysis controller needs to be setup before going to AnalysisCameraState
@@ -74,17 +80,11 @@ class PreparingCameraState extends CameraState {
     if (Platform.isAndroid) {
       _permissionStreamSub =
           CamerawesomePlugin.listenPermissionResult()!.listen(
-        (res) {
-          if (res && !_isReady) {
-            _init(
-              enableImageStream: enableImageStream,
-              enablePhysicalButton: enablePhysicalButton,
-            );
-          }
-          if (onPermissionsResult != null) {
-            onPermissionsResult!(res);
-          }
-        },
+        (res) => permissionsAnswered(
+          res,
+          enableImageStream: enableImageStream,
+          enablePhysicalButton: enablePhysicalButton,
+        ),
       );
     }
     final grantedPermissions =
@@ -105,6 +105,22 @@ class PreparingCameraState extends CameraState {
       onPermissionsResult!(
           grantedPermissions?.hasRequiredPermissions() == true);
     }
+  }
+
+  /// Android answered a permission request, any of the app's: a camera not up yet is set up again.
+  @visibleForTesting
+  void permissionsAnswered(
+    bool granted, {
+    required bool enableImageStream,
+    required bool enablePhysicalButton,
+  }) {
+    if (granted && !_isReady) {
+      _init(
+        enableImageStream: enableImageStream,
+        enablePhysicalButton: enablePhysicalButton,
+      );
+    }
+    onPermissionsResult?.call(granted);
   }
 
   void initPhysicalButton() {
@@ -193,8 +209,20 @@ class PreparingCameraState extends CameraState {
 
   bool _isReady = false;
 
-  // TODO Refactor this (make it stream providing state)
+  /// The newest setup: a permission given meanwhile makes for a second one.
+  Future<bool>? _setup;
+
   Future<bool> _init({
+    required bool enableImageStream,
+    required bool enablePhysicalButton,
+  }) =>
+      _setup = _setUp(
+        enableImageStream: enableImageStream,
+        enablePhysicalButton: enablePhysicalButton,
+      );
+
+  // TODO Refactor this (make it stream providing state)
+  Future<bool> _setUp({
     required bool enableImageStream,
     required bool enablePhysicalButton,
   }) async {
@@ -220,16 +248,37 @@ class PreparingCameraState extends CameraState {
     );
     // init bumps the generation before its first await, so this is our own
     // setup's number even if another screen sets up while we wait (MIN-7683).
-    cameraContext.setupGeneration = CamerawesomePlugin.setupGeneration;
-    await setup;
+    final generation = cameraContext.setupGeneration = CamerawesomePlugin.setupGeneration;
+    final bool isUp;
+    try {
+      isUp = await setup;
+    } catch (e) {
+      if (cameraContext.isDisposed) {
+        _dropped('its screen had closed when it failed', e);
+        return false;
+      }
+      if (!CamerawesomePlugin.reportSetupFailure(e)) rethrow;
+      return false;
+    }
     // Disposed while setting up: dispose already stopped this camera (it owned
     // the generation), so don't start it again.
     if (cameraContext.isDisposed) {
       printLog('camerawesome: screen closed while its camera was set up, not starting it');
       return false;
     }
+    if (!isUp) {
+      // By this very screen (see [permissionsAnswered]): that one is its camera.
+      if (cameraContext.setupGeneration != generation) return _setup!;
+      _dropped('stopped, or another camera set up in its place, before it was up');
+      return false;
+    }
     _isReady = true;
     return _isReady;
+  }
+
+  void _dropped(String reason, [Object? error]) {
+    printLog('camerawesome: camera setup dropped, $reason${error == null ? '' : ': $error'}');
+    CamerawesomePlugin.onSetupDropped?.call(reason, error);
   }
 
   @override

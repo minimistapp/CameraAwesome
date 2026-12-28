@@ -93,6 +93,24 @@ class CamerawesomePlugin {
   /// its start() ran must still release the camera it set up.
   static bool _nativeCameraSetUp = false;
 
+  static final _setupFailures = StreamController<Object>.broadcast();
+
+  /// The camera of the screen now open could not be started, with the error
+  /// (MIN-9351): there will be no preview, so whoever shows the camera has to
+  /// say so. Without a listener the error is thrown, unhandled, as it always was.
+  static Stream<Object> get setupFailures => _setupFailures.stream;
+
+  /// Reports [error] on [setupFailures]; false when nobody listens there.
+  static bool reportSetupFailure(Object error) {
+    if (!_setupFailures.hasListener) return false;
+    _setupFailures.add(error);
+    return true;
+  }
+
+  /// Told of each camera setup that came to nothing and isn't on [setupFailures], with the error if it had one: its
+  /// screen had closed, or another camera was set up in its place. For the app's own log, as [printLogs] is off.
+  static void Function(String reason, Object? error)? onSetupDropped;
+
   /// Set it to true to print dart logs from camerawesome
   static bool printLogs = false;
 
@@ -286,7 +304,8 @@ class CamerawesomePlugin {
     return CameraInterface().receivedImageFromStream();
   }
 
-  static Future<bool?> init(
+  /// False when the camera was stopped, or another one set up, before this one was: it is not there to be used.
+  static Future<bool> init(
     SensorConfig sensorConfig,
     bool enableImageStream,
     bool enablePhysicalButton, {
@@ -302,22 +321,20 @@ class CamerawesomePlugin {
     _setupGeneration++;
     currentState = CameraRunningState.stopped;
     _nativeCameraSetUp = true;
-    return CameraInterface()
-        .setupCamera(
-          sensorConfig.sensors.map((e) {
-            return e.toPigeon();
-          }).toList(),
-          sensorConfig.aspectRatio.name.toUpperCase(),
-          sensorConfig.zoom,
-          mirrorFrontCamera,
-          enablePhysicalButton,
-          sensorConfig.flashMode.name.toUpperCase(),
-          captureMode.name.toUpperCase(),
-          enableImageStream,
-          exifPreferences,
-          videoOptions,
-        )
-        .then((value) => true);
+    return CameraInterface().setupCamera(
+      sensorConfig.sensors.map((e) {
+        return e.toPigeon();
+      }).toList(),
+      sensorConfig.aspectRatio.name.toUpperCase(),
+      sensorConfig.zoom,
+      mirrorFrontCamera,
+      enablePhysicalButton,
+      sensorConfig.flashMode.name.toUpperCase(),
+      captureMode.name.toUpperCase(),
+      enableImageStream,
+      exifPreferences,
+      videoOptions,
+    );
   }
 
   static Future<List<Size>> getSizes() async {

@@ -59,6 +59,9 @@ enum class CaptureModes {
     PHOTO, VIDEO, PREVIEW, ANALYSIS_ONLY,
 }
 
+/// The error code of a [CameraAwesomeX.setupCamera] that failed. (MIN-9351)
+private const val CAMERA_START_FAILED = "camera-start-failed"
+
 class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewViewProvider {
     private lateinit var physicalButtonHandler: PhysicalButtonsHandler
     private var binding: FlutterPluginBinding? = null
@@ -143,6 +146,8 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
         }
     }
 
+    /// Waits for CameraX, on the main thread when called there: only once a
+    /// camera is up. Everything else goes through [withCameraProvider].
     private fun getCameraProvider(): ProcessCameraProvider {
         configureCameraXLogs()
         val future = ProcessCameraProvider.getInstance(
@@ -151,6 +156,26 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
         return future.get()
     }
 
+    /// Setups asked for, and stops: a setup still waiting for CameraX when the
+    /// count moves on has nobody left to show a camera to. (MIN-9351)
+    private var setupCount = 0
+
+    /**
+     * Hands [onResult] CameraX once it has started, on the main thread: at once
+     * when it already has, which is every time but the first.
+     *
+     * Never waits for it there. A CameraX that can't start (a device that
+     * declares a camera it doesn't list) needs the main thread to give up, so
+     * waiting on it froze the app for 36 s, and left CameraX unable to try again
+     * until the app was restarted. (MIN-9351)
+     */
+    private fun withCameraProvider(onResult: (Result<ProcessCameraProvider>) -> Unit) {
+        configureCameraXLogs()
+        val context = activity!!
+        val future = ProcessCameraProvider.getInstance(context)
+        if (future.isDone) return onResult(runCatching { future.get() })
+        future.addListener({ onResult(runCatching { future.get() }) }, ContextCompat.getMainExecutor(context))
+    }
 
     @SuppressLint("RestrictedApi")
     override fun setupCamera(
@@ -177,8 +202,43 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
             activity!!.stopService(Intent(activity!!, PlayerService::class.java))
         }
 
-        val cameraProvider = getCameraProvider()
+        val setup = ++setupCount
+        withCameraProvider { result ->
+            if (setup != setupCount) {
+                Log.i(CamerawesomePlugin.TAG, "Camera setup #$setup dropped: stopped, or replaced by another, before CameraX was up")
+                callback(Result.success(false))
+                return@withCameraProvider
+            }
+            callback(result.mapCatching { cameraProvider ->
+                checkNotNull(activity) { "The activity went away before CameraX was up" }
+                startCamera(
+                    cameraProvider, sensors, aspectRatio, zoom, mirrorFrontCamera, flashMode,
+                    captureMode, enableImageStream, exifPreferences, videoOptions,
+                )
+                true
+            }.recoverCatching { e ->
+                Log.e(CamerawesomePlugin.TAG, "The camera couldn't be started", e)
+                // CameraX wraps the reason, which is what tells devices apart.
+                val cause = generateSequence(e) { it.cause }.last()
+                throw FlutterError(CAMERA_START_FAILED, "${cause.javaClass.simpleName}: ${cause.message}", null)
+            })
+        }
+    }
 
+    /// The part of [setupCamera] that needs CameraX running.
+    @SuppressLint("RestrictedApi")
+    private fun startCamera(
+        cameraProvider: ProcessCameraProvider,
+        sensors: List<PigeonSensor>,
+        aspectRatio: String,
+        zoom: Double,
+        mirrorFrontCamera: Boolean,
+        flashMode: String,
+        captureMode: String,
+        enableImageStream: Boolean,
+        exifPreferences: ExifPreferences,
+        videoOptions: VideoOptions?,
+    ) {
         val mode = CaptureModes.valueOf(captureMode)
         // A state being replaced must not keep a tap alive: its motion watcher
         // could otherwise release "a point" after the user taps the new
@@ -243,8 +303,6 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
                 }, 200)
             }
         }
-
-        callback(Result.success(true))
     }
 
     override fun checkPermissions(permissions: List<String>): List<String> {
@@ -334,16 +392,13 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
             if (sensor == PigeonSensorPosition.BACK) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            val cameraProvider = ProcessCameraProvider.getInstance(
-                activity!!
-            ).get()
-            callback(
-                Result.success(
+            withCameraProvider { result ->
+                callback(result.mapCatching { cameraProvider ->
                     CameraCapabilities.getCameraLevel(
                         cameraSelector, cameraProvider
                     ) == CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3
-                )
-            )
+                })
+            }
         } else {
             callback(Result.success(false))
         }
@@ -727,9 +782,12 @@ class CameraAwesomeX : CameraInterface, FlutterPlugin, ActivityAware, PreviewVie
     }
 
     override fun stop(): Boolean {
+        // A setup still waiting for CameraX has no screen any more. (MIN-9351)
+        setupCount++
         unregisterDisplayListener()
         orientationStreamListener?.stop()
-        cameraState.stop()
+        if (::cameraState.isInitialized) cameraState.stop()
+        else Log.i(CamerawesomePlugin.TAG, "stop: no camera was ever set up")
         return true
     }
 

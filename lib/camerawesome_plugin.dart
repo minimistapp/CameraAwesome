@@ -107,6 +107,10 @@ class CamerawesomePlugin {
     return true;
   }
 
+  /// Told of each camera setup that came to nothing and isn't on [setupFailures], with the error if it had one: its
+  /// screen had closed, or another camera was set up in its place. For the app's own log, as [printLogs] is off.
+  static void Function(String reason, Object? error)? onSetupDropped;
+
   /// Set it to true to print dart logs from camerawesome
   static bool printLogs = false;
 
@@ -300,7 +304,8 @@ class CamerawesomePlugin {
     return CameraInterface().receivedImageFromStream();
   }
 
-  static Future<bool?> init(
+  /// False when the camera was stopped, or another one set up, before this one was: it is not there to be used.
+  static Future<bool> init(
     SensorConfig sensorConfig,
     bool enableImageStream,
     bool enablePhysicalButton, {
@@ -316,22 +321,20 @@ class CamerawesomePlugin {
     _setupGeneration++;
     currentState = CameraRunningState.stopped;
     _nativeCameraSetUp = true;
-    return CameraInterface()
-        .setupCamera(
-          sensorConfig.sensors.map((e) {
-            return e.toPigeon();
-          }).toList(),
-          sensorConfig.aspectRatio.name.toUpperCase(),
-          sensorConfig.zoom,
-          mirrorFrontCamera,
-          enablePhysicalButton,
-          sensorConfig.flashMode.name.toUpperCase(),
-          captureMode.name.toUpperCase(),
-          enableImageStream,
-          exifPreferences,
-          videoOptions,
-        )
-        .then((value) => true);
+    return CameraInterface().setupCamera(
+      sensorConfig.sensors.map((e) {
+        return e.toPigeon();
+      }).toList(),
+      sensorConfig.aspectRatio.name.toUpperCase(),
+      sensorConfig.zoom,
+      mirrorFrontCamera,
+      enablePhysicalButton,
+      sensorConfig.flashMode.name.toUpperCase(),
+      captureMode.name.toUpperCase(),
+      enableImageStream,
+      exifPreferences,
+      videoOptions,
+    );
   }
 
   static Future<List<Size>> getSizes() async {
